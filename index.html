@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
-<title>打刻</title>
+<title>打刻・申請</title>
 <style>
   body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:#f4f6f9;color:#1c2733}
   header{background:#1f3a5f;color:#fff;padding:14px 16px;font-size:18px;font-weight:700}
@@ -21,12 +21,22 @@
   #res.ng{background:#fdecea;border:1px solid #f0a9a1}
   #alt{display:none;margin-top:12px}
   #alt button{font-size:16px;padding:12px;margin-right:8px;background:#6b7b8c}
+  .tabs{display:none;gap:8px;margin:0 0 4px}.tabs button{flex:1;font-size:16px;padding:12px 6px;background:#9aa8b6}.tabs button.on{background:#1f3a5f}
+  #v2{display:none}#v2 label{display:block;font-size:14px;margin:12px 0 4px}
+  #v2 input,#v2 select{width:100%;box-sizing:border-box;font-size:18px;padding:10px;border:1px solid #b9c3d0;border-radius:10px;background:#fff}
+  #v2 button.sb{width:100%;font-size:18px;padding:14px;margin-top:16px;background:#1f3a5f}
+  #res2{margin-top:14px;padding:12px;border-radius:10px;font-size:16px;line-height:1.6;display:none;white-space:pre-line}
+  #res2.ok{background:#e6f4ea;border:1px solid #9fd0ac}#res2.ng{background:#fdecea;border:1px solid #f0a9a1}
+  .ap{background:#fff;border:1px solid #d5dce5;border-radius:10px;padding:10px;margin-top:8px;font-size:14px}
+  .ap button{font-size:14px;padding:8px 12px;margin-left:6px;background:#1f3a5f}
   small{display:block;margin-top:16px;color:#5a6b7d;font-size:12px;line-height:1.6}
 </style>
 </head>
 <body>
-<header>打刻(スマホ・位置情報つき)</header>
+<header>打刻・申請(本人専用)</header>
 <main>
+  <div class="tabs" id="tabs"><button type="button" id="t1" class="on">打刻</button><button type="button" id="t2">申請</button></div>
+  <div id="v1">
   <div class="sub">打刻する人</div>
   <div id="who">確認中…</div>
   <div id="today" class="sub"></div>
@@ -42,6 +52,22 @@
     <button id="nogeo" type="button">位置情報なしで打刻する</button>
   </div>
   <small>自分の名前が出ていることを確認して押してください。押すと、そのときの位置情報(緯度・経度)が打刻と一緒に記録されます。位置情報の許可を聞かれたら「許可」を選んでください。位置情報は、打刻した瞬間の1回だけ取得し、常時の追跡はしません。押したあとに「記録しました」と出たことを確認してください。</small>
+  </div>
+  <div id="v2">
+    <div class="sub" id="who2"></div>
+    <label for="ty">申請の区分</label><select id="ty"></select>
+    <div id="w1"><label for="dt" id="dtl">日付</label><input id="dt" type="date"></div>
+    <div id="w4" style="display:none"><label for="tm">予定の時刻</label><input id="tm" type="time"></div>
+    <div id="w2"><label for="dy">日数</label><select id="dy"><option value="1">全日(1日)</option><option value="0.5">半日(0.5日)</option></select></div>
+    <div id="w3" style="display:none"><label for="wd">休日出勤した日</label><input id="wd" type="date"><label for="sd">振替休日の予定日(未定なら空欄)</label><input id="sd" type="date"></div>
+    <label for="rs">理由・用件(60文字まで)</label><input id="rs" type="text" maxlength="60" autocomplete="off">
+    <button class="sb" id="sub" type="button">この内容で申請する</button>
+    <div id="res2"></div>
+    <h3 style="margin:22px 0 4px;font-size:16px">自分の申請の状況</h3>
+    <div id="list"></div>
+    <small>申請したあとは、上長が承認します。承認の結果は、ここの「自分の申請の状況」で確認できます(反映まで1〜2分かかります)。<b>申請書(紙)の印刷が必要なときは、上長が印刷します。</b>上長に声をかけてください。</small>
+  </div>
+  <p style="margin:14px 0 0;font-size:14px"><a href="manual.html" target="_blank" rel="noopener">使い方はこちら</a></p>
 </main>
 <script>
 (function(){
@@ -64,9 +90,60 @@
   if(!/^[0-9a-f]{32}$/.test(KEY)){ $("who").textContent=""; show(false,"このURLは使えません。管理者から受け取った、自分専用のURLを開いてください。"); return; }
 
   api({api:"whoami", k:KEY}).then(function(r){
-    if(r && r.ok){ $("who").textContent = r.name + " さん"; today(r.list); busy(false); }
+    if(r && r.ok){ $("who").textContent = r.name + " さん"; today(r.list); busy(false); if(r.apply){ $("tabs").style.display="flex"; initApply(r.ot, r.name); } }
     else { $("who").textContent=""; show(false,(r&&r.msg)||"確認できませんでした。"); }
   }).catch(function(){ $("who").textContent=""; show(false,"通信に失敗しました。電波を確認して、開き直してください。"); });
+
+
+  /* ---- 申請(本人専用URLで、勤怠関連申請) ---- */
+  var SMAP={"事前承認待ち":"上長の承認待ち","実績報告待ち":"★実績の報告をお願いします","実績承認待ち":"上長の最終承認待ち","実績却下":"★実績が差し戻されました。もう一度報告してください","事前却下":"却下されました","取下げ":"取り下げ済み","確定(要確認)":"確定(打刻との差があるため上長が確認します)"};
+  var inited=false;
+  function res2(ok,t){ var r=$("res2"); r.className=ok?"ok":"ng"; r.style.display="block"; r.textContent=t; }
+  function typeCh(){ var t=$("ty").value, hw=t==="休日出勤", ot=t==="残業"||t==="早出";
+    $("w1").style.display=hw?"none":"block"; $("w2").style.display=(hw||ot)?"none":"block"; $("w3").style.display=hw?"block":"none"; $("w4").style.display=ot?"block":"none"; }
+  function renderApps(apps){
+    var b=$("list"); b.innerHTML="";
+    if(!apps||!apps.length){ b.innerHTML='<div class="sub">申請はまだありません。</div>'; return; }
+    apps.forEach(function(a){
+      var d=document.createElement("div"); d.className="ap";
+      var dn=(a.n==null?"":a.n+"日")+(a.tm?(a.n==null?"":" ")+a.tm:"");
+      d.appendChild(document.createTextNode([a.t,a.d,dn].filter(Boolean).join(" / ")));
+      d.appendChild(document.createElement("br"));
+      d.appendChild(document.createTextNode(SMAP[a.s]||a.s||""));
+      if(a.r===1 && a.id){
+        d.appendChild(document.createElement("br"));
+        var ti=document.createElement("input"); ti.type="time"; ti.value=a.tm||""; ti.style.cssText="width:auto;font-size:16px;padding:4px;margin-top:6px"; d.appendChild(ti);
+        var bt=document.createElement("button"); bt.type="button"; bt.textContent="実績を報告";
+        bt.addEventListener("click",function(){
+          if(!ti.value){ res2(false,"実際の時刻を入れてください。"); return; }
+          bt.disabled=true; api({api:"report",k:KEY,id:a.id,time:ti.value}).then(function(r){ bt.disabled=false; if(r&&r.ok){ res2(true,r.msg); renderApps(r.apps); } else { res2(false,(r&&r.msg)||"報告できませんでした。"); if(r&&r.apps) renderApps(r.apps); } })
+            .catch(function(){ bt.disabled=false; res2(false,"通信に失敗しました。もう一度押してください。"); });
+        });
+        d.appendChild(bt);
+      }
+      b.appendChild(d);
+    });
+  }
+  function loadApps(){ api({api:"myapps",k:KEY}).then(function(r){ if(r&&r.ok) renderApps(r.apps); else res2(false,(r&&r.msg)||"状況を取得できませんでした。"); }).catch(function(){ res2(false,"通信に失敗しました。"); }); }
+  function initApply(ot,name){
+    if(inited) return; inited=true;
+    $("who2").textContent=name+" さんの申請";
+    var ty=$("ty"); (ot?["有給","欠勤","休日出勤","残業","早出"]:["有給","欠勤","休日出勤"]).forEach(function(x){ var o=document.createElement("option"); o.value=x; o.textContent=x; ty.appendChild(o); });
+    ty.addEventListener("change",typeCh); typeCh();
+    $("t1").onclick=function(){ $("v1").style.display="block"; $("v2").style.display="none"; $("t1").className="on"; $("t2").className=""; };
+    $("t2").onclick=function(){ $("v1").style.display="none"; $("v2").style.display="block"; $("t2").className="on"; $("t1").className=""; loadApps(); };
+    $("sub").onclick=function(){
+      var t=ty.value, p={api:"submit",k:KEY,type:t,reason:$("rs").value.trim()};
+      if(t==="休日出勤"){ p.workDate=$("wd").value; p.subDate=$("sd").value; if(!p.workDate){ res2(false,"休日出勤した日を入れてください。"); return; } if(!p.reason){ res2(false,"用件を入れてください。"); return; } }
+      else if(t==="残業"||t==="早出"){ p.date=$("dt").value; p.time=$("tm").value; if(!p.date){ res2(false,"日付を入れてください。"); return; } if(!p.time){ res2(false,"時刻を入れてください。"); return; } }
+      else { p.date=$("dt").value; p.days=$("dy").value; if(!p.date){ res2(false,"日付を入れてください。"); return; } }
+      $("sub").disabled=true; $("res2").style.display="none";
+      api(p).then(function(r){ $("sub").disabled=false;
+        if(r&&r.ok){ res2(true,r.msg); renderApps(r.apps); $("rs").value=""; $("dt").value=""; $("wd").value=""; $("sd").value=""; $("tm").value=""; }
+        else res2(false,(r&&r.msg)||"申請できませんでした。"); })
+      .catch(function(){ $("sub").disabled=false; res2(false,"通信に失敗しました。もう一度押してください(同じ内容は二重に受け付けません)。"); });
+    };
+  }
 
   function send(kind, pos, why){
     var p = {api:"punch", k:KEY, kind:kind};
