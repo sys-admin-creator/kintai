@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>打刻</title>
+<style>
+  body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:#f4f6f9;color:#1c2733}
+  header{background:#1f3a5f;color:#fff;padding:14px 16px;font-size:18px;font-weight:700}
+  main{max-width:480px;margin:0 auto;padding:16px}
+  #who{font-size:30px;font-weight:700;margin:14px 0 4px;word-break:break-all}
+  .sub{font-size:13px;color:#5a6b7d}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px}
+  button{font-size:24px;font-weight:700;padding:26px 8px;border:0;border-radius:12px;color:#fff}
+  button:disabled{opacity:.5}
+  .in{background:#2e8b57}.out{background:#c0392b}.os{background:#d9822b}.oe{background:#2f6fb5}
+  #res{margin-top:18px;padding:14px;border-radius:10px;font-size:18px;line-height:1.6;display:none;white-space:pre-line}
+  #res.ok{background:#e6f4ea;border:1px solid #9fd0ac}
+  #res.ng{background:#fdecea;border:1px solid #f0a9a1}
+  #alt{display:none;margin-top:12px}
+  #alt button{font-size:16px;padding:12px;margin-right:8px;background:#6b7b8c}
+  small{display:block;margin-top:16px;color:#5a6b7d;font-size:12px;line-height:1.6}
+</style>
+</head>
+<body>
+<header>打刻(スマホ・位置情報つき)</header>
+<main>
+  <div class="sub">打刻する人</div>
+  <div id="who">確認中…</div>
+  <div id="today" class="sub"></div>
+  <div class="grid">
+    <button class="in" data-k="出社" disabled>出勤</button>
+    <button class="out" data-k="退社" disabled>退勤</button>
+    <button class="os" data-k="外出" disabled>外出</button>
+    <button class="oe" data-k="復帰" disabled>戻り</button>
+  </div>
+  <div id="res"></div>
+  <div id="alt">
+    <button id="retry" type="button">もう一度やり直す</button>
+    <button id="nogeo" type="button">位置情報なしで打刻する</button>
+  </div>
+  <small>自分の名前が出ていることを確認して押してください。押すと、そのときの位置情報(緯度・経度)が打刻と一緒に記録されます。位置情報の許可を聞かれたら「許可」を選んでください。位置情報は、打刻した瞬間の1回だけ取得し、常時の追跡はしません。押したあとに「記録しました」と出たことを確認してください。</small>
+</main>
+<script>
+(function(){
+  /* ここに、受信口のウェブアプリURL(/exec で終わるもの)を入れてください */
+  var RCV = "https://script.google.com/macros/s/AKfycbz-C3Tq0wrAW3UUwxzSkSntDdUd3Y3PsBwtxijlUQtvO0NakblzBs9ELyP5nII0c1ka/exec";
+
+  var $ = function(i){ return document.getElementById(i); };
+  var btns = document.querySelectorAll("button[data-k]");
+  var KEY = (new URLSearchParams(location.search).get("k") || "").trim().toLowerCase();
+  var pending = null;
+
+  function show(ok, t){ var r=$("res"); r.className = ok ? "ok" : "ng"; r.style.display="block"; r.textContent=t; }
+  function busy(b){ for(var i=0;i<btns.length;i++) btns[i].disabled=b; }
+  function today(l){ $("today").textContent = (l && l.length) ? "今日の打刻: " + l.join(" / ") : ""; }
+  function api(params){
+    var u = RCV + (RCV.indexOf("?")<0 ? "?" : "&") + new URLSearchParams(params).toString();
+    return fetch(u, {method:"GET", redirect:"follow", cache:"no-store"}).then(function(r){ return r.json(); });
+  }
+  if(RCV.indexOf("https://script.google.com/")!==0){ $("who").textContent=""; show(false,"このページの設定が終わっていません(受信口のURLが未設定です)。管理者に連絡してください。"); return; }
+  if(!/^[0-9a-f]{32}$/.test(KEY)){ $("who").textContent=""; show(false,"このURLは使えません。管理者から受け取った、自分専用のURLを開いてください。"); return; }
+
+  api({api:"whoami", k:KEY}).then(function(r){
+    if(r && r.ok){ $("who").textContent = r.name + " さん"; today(r.list); busy(false); }
+    else { $("who").textContent=""; show(false,(r&&r.msg)||"確認できませんでした。"); }
+  }).catch(function(){ $("who").textContent=""; show(false,"通信に失敗しました。電波を確認して、開き直してください。"); });
+
+  function send(kind, pos, why){
+    var p = {api:"punch", k:KEY, kind:kind};
+    if(pos){ p.lat=pos.coords.latitude; p.lng=pos.coords.longitude; p.acc=pos.coords.accuracy; }
+    else { p.geo = why || "unknown"; }
+    show(true,"送信中…");
+    api(p).then(function(r){
+      busy(false);
+      if(r && r.ok){
+        var acc = pos ? "\n位置情報: 取得しました(精度 約" + Math.round(pos.coords.accuracy) + "m)" : "\n位置情報: 取得できませんでした";
+        show(true,(r.dup?"すでに記録済みです。\n":"記録しました。\n") + r.name + " さん / " + r.label + " " + r.time + acc);
+        today(r.list);
+      } else show(false,(r&&r.msg)||"記録できませんでした。");
+    }).catch(function(){ busy(false); show(false,"通信に失敗しました。電波を確認して、もう一度押してください。(同じ分に重ねて押しても、二重には記録されません)"); });
+  }
+
+  function go(kind){
+    busy(true); $("alt").style.display="none"; pending=kind;
+    if(!navigator.geolocation){ fail("unsupported"); return; }
+    show(true,"位置情報を取得しています…(最大15秒)");
+    navigator.geolocation.getCurrentPosition(function(pos){ send(kind,pos); },
+      function(err){ fail(err && err.code===1 ? "denied" : (err && err.code===3 ? "timeout" : "unavailable")); },
+      {enableHighAccuracy:true, timeout:15000, maximumAge:0});
+  }
+  function fail(why){
+    var msg = {
+      denied: "位置情報の使用が許可されていません。\nブラウザの設定(アドレス欄の鍵マークなど)で、このページの位置情報を「許可」にしてから、もう一度やり直してください。",
+      timeout: "位置情報を取得できませんでした(時間切れ)。電波のよい場所で、もう一度やり直してください。",
+      unavailable: "位置情報を取得できませんでした。スマホの位置情報(GPS)がオンになっているか確認してください。",
+      unsupported: "このブラウザでは、位置情報が使えません。"
+    }[why] || "位置情報を取得できませんでした。";
+    show(false, msg); busy(false); $("alt").style.display="block"; $("nogeo").onclick=function(){ $("alt").style.display="none"; busy(true); send(pending,null,why); };
+  }
+  $("retry").onclick=function(){ go(pending); };
+  for(var i=0;i<btns.length;i++){ btns[i].addEventListener("click",function(ev){ go(ev.currentTarget.getAttribute("data-k")); }); }
+})();
+</script>
+</body>
+</html>
